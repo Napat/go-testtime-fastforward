@@ -2,9 +2,13 @@
 
 ปัญหาชวนปวดหัวอย่างหนึ่งเวลาเขียน Unit Test ใน Golang คือโค้ดที่มีการใช้ time.Sleep หรือไปผูกติดกับ time.Now() เพราะมันทำให้การรันเทสช้าลงอย่างเห็นได้ชัด ลองนึกภาพว่าเรามีเทสเคสสัก 100 ตัวที่ต้องรอตัวละ 3 วินาที CI/CD Pipeline ของเราคงใช้เวลาเป็นชาติกว่าจะรันผ่าน
 
+![Golang Time Travel Testing](resources/golang-time-travel-testing-resize.png)
+
 บทความนี้เราจะมาดูเทคนิคการทำ Time-Travel (ย้อน/ข้ามเวลา) เพื่อแก้ปัญหานี้กัน โดยแบ่งออกเป็น 2 ท่าหลักๆ คือ ท่ามาตรฐานระดับสถาปัตยกรรม (IoC & DI) และท่าใหม่ล่าสุดที่เป็น General Feature แล้วใน Go 1.25 อย่าง testing/synctest
 
 ---
+
+## Basic Concept: ทำความเข้าใจปัญหาและแนวทางแก้ไข
 
 🛠️ 1. เตรียมโปรเจกต์ (Project Setup)
 มาเริ่มสร้างโปรเจกต์ใหม่กันก่อน เปิด Terminal ขึ้นมาแล้วรันคำสั่งพวกนี้ตามลำดับได้เลย
@@ -23,7 +27,7 @@ go mod init github.com/Napat/go-testtime-fastforward
 ไฟล์: Makefile
 
 ```makefile
-.PHONY: generate test test-bad test-di test-sync test-sync-error run tidy
+.PHONY: generate test test-bad test-di test-sync test-sync-error test-godmode run run-godmode tidy
 
 # ดึง dependencies อัตโนมัติ (รันหลังจากเขียนโค้ดเสร็จ)
 tidy:
@@ -33,9 +37,13 @@ tidy:
 generate:
   go generate ./...
 
-# รันโค้ดบน Production (ของจริง)
+# รันโค้ด Basic Production
 run:
-  go run main.go
+  go run cmd/basic/main.go
+
+# รันโค้ด GodMode
+run-godmode:
+  go run cmd/godmode/main.go
 
 # รันเทสตัวที่มีปัญหา (จะเห็นว่าช้า)
 test-bad:
@@ -53,8 +61,12 @@ test-sync-error:
 test-sync:
   go test -v ./internal/service -run "TestSyncTest_Process|TestSyncTest_BackgroundWorker"
 
+# ✅ รันเทส GodMode fast-forward
+test-godmode:
+  go test -v ./cmd/godmode -run TestRetryTimeout_GodMode
+
 # รันเทสที่ถูกต้องทุกอย่างรวดเดียว
-test: test-bad test-di test-sync
+test: test-bad test-di test-sync test-godmode
 ```
 
 ---
@@ -95,7 +107,7 @@ DI (Dependency Injection): เป็น "เทคนิค" ในการท�
 
 แทนที่จะเรียกใช้ time ตรงๆ เราจะสร้าง Interface มาคั่นไว้
 
-ไฟล์: internal/pkg/clock/clock.go
+ไฟล์: pkg/clock/clock.go
 
 ```go
 package clock
@@ -128,7 +140,7 @@ package service
 import (
   "time"
 
-  "github.com/Napat/go-testtime-fastforward/internal/pkg/clock"
+  "github.com/Napat/go-testtime-fastforward/pkg/clock"
 )
 
 type DITaskService struct {
@@ -161,8 +173,8 @@ import (
   "github.com/stretchr/testify/assert"
   "go.uber.org/mock/gomock"
 
-  "github.com/Napat/go-testtime-fastforward/internal/pkg/clock/mock_clock"
   "github.com/Napat/go-testtime-fastforward/internal/service"
+  "github.com/Napat/go-testtime-fastforward/pkg/clock/mock_clock"
 )
 
 func TestDITask_Process(t *testing.T) {
@@ -311,14 +323,14 @@ panic: deadlock: main bubble goroutine has exited but blocked goroutines remain 
 ปรากฏว่าเทสหลักจบแล้ว แต่ Goroutine ย่อยยังหลับค้างอยู่ใน Bubble ระบบก็เลยส่ง panic: deadlock ออกมาเพื่อป้องกัน Goroutine Leak
 
 ✅ รันตัวที่ถูกต้อง
-ทีนี้ลองรันคำสั่ง make test-sync (ซึ่งจะรันเฉพาะฟังก์ชันที่ถูกต้อง) คุณจะพบว่ามันรันผ่านฉลุยในเวลา 0.00s ทะลวงกำแพง 5 วินาทีไปอย่างสวยงาม นี่คือความทรงพลังของการใช้ Channel ควบคู่กับ synctest
+ทีนี้ลองรันคำสั่ง make test-sync (ซึ่งจะรันเฉพาะฟังก์ชันที่ถูกต้อง) จะพบว่ามันรันผ่านฉลุยในเวลา 0.00s ทะลวงกำแพง 5 วินาทีไปอย่างสวยงาม นี่คือความทรงพลังของการใช้ Channel ควบคู่กับ synctest
 
 ---
 
-🚀 5. รันจริงบน Production (Bringing It All Together)
+🚀 5. รันจริงบน Production
 เราเขียนเทสกันมาเยอะแล้ว ทีนี้มาดูตอนเอาโค้ด DI ไปใช้งานจริงกันบ้าง
 
-ไฟล์: main.go (สร้างไว้ที่ Root ของโปรเจกต์)
+ไฟล์: cmd/basic/main.go
 
 ```go
 package main
@@ -327,8 +339,8 @@ import (
   "fmt"
   "log"
 
-  "github.com/Napat/go-testtime-fastforward/internal/pkg/clock"
   "github.com/Napat/go-testtime-fastforward/internal/service"
+  "github.com/Napat/go-testtime-fastforward/pkg/clock"
 )
 
 func main() {
@@ -375,4 +387,272 @@ make test-sync
 make run
 ```
 
-ลองเอาเทคนิคนี้ไปใช้ในโปรเจกต์ของคุณดู เวลาที่ใช้รัน CI/CD จะได้ไม่ต้องกรีดร้องจากการต้องรอ test ที่ติด time.Sleep อีกต่อไป!
+จบ part ของ basic concept เท่านี้ก็สามารถลองเอาเทคนิคนี้ไปใช้ในโปรเจกต์ของเราดูเวลาที่ใช้รัน CI/CD จะได้ไม่ต้องกรีดร้องจากการต้องรอ test ที่ติด time.Sleep ได้เรียบร้อยแล้วครับ!
+
+---
+
+## GodMode: ตัวอย่างการใช้ synctest กับโค้ดที่มี Retry Logic
+
+ทีนี้ลองมาดูตัวอย่างการนำเทคนิคนี้ไปใช้กับโค้ดที่มีการทำ Retry Logic ร่วมกับ context timeout กันบ้าง  
+
+ลองนึกภาพว่าเรากำลังทำระบบ Payment Gateway ที่ต้องเชื่อมต่อกับธนาคาร กฎทางธุรกิจ (Business Logic) ระบุไว้ว่า: "หากธนาคารไม่ตอบกลับภายใน 5 วินาที ให้รอ 1 วินาทีแล้วลองใหม่ ทำซ้ำสูงสุด 3 ครั้ง"  
+
+ในมุมของ User ประสบการณ์นี้อาจกินเวลาเกือบ 20 วินาที ซึ่งพอรับได้ในกรณีฉุกเฉิน แต่ในมุมของ ทีมพัฒนา (Developer) และระบบ CI/CD นี่คือฝันร้ายครับ
+
+![God Mode Fast Forwarding](resources/fastforward-godmode_resize.png)
+
+### 💸 Business Pain Points: เมื่อการรอ ทำลายความเร็วของทีม
+
+ถ้าเราต้องเขียน Automated Test เพื่อทดสอบเคส "ธนาคารล่ม" ด้วยเวลาจริง (Real-time) แปลว่าการรันเทสต์แค่ 1 เคส ต้องใช้เวลา 18-20 วินาที
+
+ถ้าโปรเจกต์มีระบบที่ต้องทำ Timeout & Retry แบบนี้สัก 100 จุด?
+
+การนำโค้ดขึ้นระบบ (Deploy) แต่ละครั้ง ทีมอาจต้องนั่งรอ CI/CD รันเทสต์นานเป็นชั่วโมง!
+
+ผลกระทบ: ค่าใช้จ่ายเซิร์ฟเวอร์พุ่งสูงขึ้น (CI Minutes), นักพัฒนาเสียโฟกัส (Context Switching), และที่แย่ที่สุดคือเกิดอาการ "เทสต์หลอน (Flaky Tests)" ที่บางครั้งรันผ่าน บางครั้งรันไม่ผ่านเพราะเซิร์ฟเวอร์ CI กระตุก ทำให้สูญเสียความเชื่อมั่นในระบบเทสต์
+
+ไฟล์: cmd/godmode/main.go
+
+```go
+package main
+
+import (
+  "context"
+  "errors"
+  "fmt"
+  "log"
+  "time"
+)
+
+// 1. กำหนด Interface สำหรับ HTTP Client
+type HTTPClient interface {
+  Get(ctx context.Context, url string) error
+}
+
+// 2. สร้างตัวประมวลผล (Processor)
+type RssProcessor struct {
+  client HTTPClient
+}
+
+func NewRssProcessor(client HTTPClient) *RssProcessor {
+  return &RssProcessor{client: client}
+}
+
+// 3. ลอจิกหลัก: โหลดข้อมูล ถ้าเกิน 5 วิให้ตัดทิ้ง และรอ 1 วิเพื่อลองใหม่ (ทำสูงสุด 3 ครั้ง)
+func (p *RssProcessor) Process(url, outFile string) error {
+  const maxRetries = 3
+
+  for attempt := 1; attempt <= maxRetries; attempt++ {
+    log.Printf("Attempt %d: เริ่มดึงข้อมูลจาก %s", attempt, url)
+
+    // ตั้งเวลา Timeout ที่ 5 วินาที
+    ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+    err := p.client.Get(ctx, url)
+    cancel()
+
+    if err == nil {
+      log.Printf("Attempt %d: สำเร็จ!", attempt)
+      return nil // สำเร็จ!
+    }
+
+    if errors.Is(err, context.DeadlineExceeded) {
+      log.Printf("Attempt %d: หมดเวลา (Timeout)! รอ 1 วินาทีก่อนลองใหม่...", attempt)
+      if attempt < maxRetries {
+        time.Sleep(1 * time.Second) // รอ 1 วิ ก่อนลองใหม่
+      }
+      continue
+    }
+
+    log.Printf("Attempt %d: พังด้วยสาเหตุอื่น: %v", attempt, err)
+    return err
+  }
+  return fmt.Errorf("ล้มเหลวหลังจากการพยายาม %d ครั้ง", maxRetries)
+}
+
+// =====================================================================
+
+// 4. สร้าง Client จำลองสำหรับใช้งานจริง (สมมติว่าเน็ตช้ามาก ใช้เวลาโหลด 10 วิ)
+type RealSlowClient struct{}
+
+func (c *RealSlowClient) Get(ctx context.Context, url string) error {
+  log.Printf("  [Client] กำลังพยายามเชื่อมต่อ... (สมมติว่าปกติต้องใช้เวลา 10 วินาทีถึงจะเสร็จ)")
+
+  select {
+  case <-time.After(10 * time.Second):
+    log.Printf("  [Client] โหลดเสร็จแล้ว!")
+    return nil
+  case <-ctx.Done():
+    log.Printf("  [Client] ถูกยกเลิกกลางคัน เพราะ: %v", ctx.Err())
+    return ctx.Err()
+  }
+  }
+
+  // 5. ฟังก์ชัน Main สำหรับรันทดสอบบนโลกจริง
+  func main() {
+  log.Println("=== เริ่มการทำงานแบบเวลาจริง (Real Time) ===")
+  startTime := time.Now()
+
+  // สร้าง Client และ Processor
+  client := &RealSlowClient{}
+  processor := NewRssProcessor(client)
+
+  // สั่งรันโปรแกรม
+  err := processor.Process("http://slow.com", "out.txt")
+
+  // สรุปผลการทำงาน
+  duration := time.Since(startTime)
+  fmt.Println("--------------------------------------------------")
+  if err != nil {
+    log.Printf("จบการทำงานแบบมี Error: %v", err)
+  } else {
+    log.Println("จบการทำงานสำเร็จ!")
+  }
+  log.Printf("=== ใช้เวลาไปทั้งหมด: %v ===", duration)
+}
+```
+
+ทดสอบการทำงานแบบเวลาจริง (Real Time) จะเห็นว่ามันต้องรอเกือบ 20 วินาทีจริงๆ เพราะมันต้องรอให้ Client จำลองโหลดเสร็จ (10 วิ) แล้วโดน Timeout (5 วิ) แล้วรอ Retry (1 วิ) แล้วโดน Timeout อีก (5 วิ) แล้วรอ Retry อีก (1 วิ) แล้วโดน Timeout อีก (5 วิ) รวมเป็น 22 วินาที
+
+```bash
+make run-godmode
+go run cmd/godmode/main.go
+2026/02/23 00:22:01 === เริ่มการทำงานแบบเวลาจริง (Real Time) ===
+2026/02/23 00:22:01 Attempt 1: เริ่มดึงข้อมูลจาก http://slow.com
+2026/02/23 00:22:01   [Client] กำลังพยายามเชื่อมต่อ... (สมมติว่าปกติต้องใช้เวลา 10 วินาทีถึงจะเสร็จ)
+2026/02/23 00:22:06   [Client] ถูกยกเลิกกลางคัน เพราะ: context deadline exceeded
+2026/02/23 00:22:06 Attempt 1: หมดเวลา (Timeout)! รอ 1 วินาทีก่อนลองใหม่...
+2026/02/23 00:22:07 Attempt 2: เริ่มดึงข้อมูลจาก http://slow.com
+2026/02/23 00:22:07   [Client] กำลังพยายามเชื่อมต่อ... (สมมติว่าปกติต้องใช้เวลา 10 วินาทีถึงจะเสร็จ)
+2026/02/23 00:22:12   [Client] ถูกยกเลิกกลางคัน เพราะ: context deadline exceeded
+2026/02/23 00:22:12 Attempt 2: หมดเวลา (Timeout)! รอ 1 วินาทีก่อนลองใหม่...
+2026/02/23 00:22:13 Attempt 3: เริ่มดึงข้อมูลจาก http://slow.com
+2026/02/23 00:22:13   [Client] กำลังพยายามเชื่อมต่อ... (สมมติว่าปกติต้องใช้เวลา 10 วินาทีถึงจะเสร็จ)
+2026/02/23 00:22:18   [Client] ถูกยกเลิกกลางคัน เพราะ: context deadline exceeded
+2026/02/23 00:22:18 Attempt 3: หมดเวลา (Timeout)! รอ 1 วินาทีก่อนลองใหม่...
+--------------------------------------------------
+2026/02/23 00:22:18 จบการทำงานแบบมี Error: ล้มเหลวหลังจากการพยายาม 3 ครั้ง
+2026/02/23 00:22:18 === ใช้เวลาไปทั้งหมด: 17.006133917s ===
+```
+
+### ⚡ Technical Solution: ควบคุมเวลาโดยฟองสบู่แห่งพระเจ้าด้วย testing/synctest
+
+เราจะใช้สิ่งที่เรียกว่า "Time Bubble (ฟองสบู่แห่งเวลา)" ตามที่เล่าไปใน part ของ basic concept มาทำ God mode "เร่งเวลา" ไปข้างหน้า (Fast-forward) เมื่อระบบกำลังหยุดรอ (time.Sleep หรือติด Timeout)  
+
+สิ่งที่จะได้คือ เทสต์ที่เคยต้องรอ 20 วินาที จะรันเสร็จในเวลา 0.00 วินาที โดยที่โค้ด Production ของเรายัง "สะอาดเอี่ยม" ไม่ต้องมี Mock Interface อีกต่อไป!
+
+ไฟล์: cmd/godmode/main_test.go
+
+```go
+package main_test
+
+import (
+  "context"
+  "testing"
+  "testing/synctest"
+  "time"
+
+  main "github.com/Napat/go-testtime-fastforward/cmd/godmode"
+
+  "github.com/stretchr/testify/assert"
+)
+
+// ตัวจำลองเน็ตช้า (โหลด 10 วินาที)
+type SlowClient struct {
+  callCount int
+}
+
+func (c *SlowClient) Get(ctx context.Context, url string) error {
+  c.callCount++
+  // รอ 10 วิ (จำลองเน็ตช้า) หรือรอจนกว่า Context จะถูกยกเลิก (Timeout)
+  select {
+  case <-time.After(10 * time.Second):
+    return nil
+  case <-ctx.Done():
+    return ctx.Err()
+  }
+}
+
+func TestRetryTimeout_GodMode(t *testing.T) {
+  // 1. สร้าง "ไทม์แมชชีน" (Time Bubble) ด้วย synctest
+  synctest.Test(t, func(t *testing.T) {
+    client := &SlowClient{}
+    processor := main.NewRssProcessor(client)
+
+    done := make(chan struct{})
+
+    // 2. รันโปรแกรมใน Goroutine
+    go func() {
+      _ = processor.Process("http://slow.com", "out.txt")
+      close(done)
+    }()
+
+    // 3. รอให้ Goroutine เข้าสู่สถานะ "รอ/Sleep"
+    synctest.Wait()
+    assert.Equal(t, 1, client.callCount) // เพิ่งเริ่มทำครั้งแรก
+
+    // ⏩ 4. Fast-forward 6 วินาที!
+    // สิ่งที่เกิดขึ้นในช่วง 6 วิ
+    // - วิที่ 5: Context Timeout -> ยกเลิกการโหลดครั้งที่ 1
+    // - วิที่ 5-6: โปรแกรมหลัก time.Sleep(1s) เพื่อรอ Retry
+    // - วิที่ 6: เริ่มการโหลดครั้งที่ 2 (callCount จะขยับเป็น 2)
+    time.Sleep(6 * time.Second)
+    synctest.Wait()
+    assert.Equal(t, 2, client.callCount)
+
+    // ⏩ Fast-forward 6 วินาที (รวมเป็น 12s)
+    time.Sleep(6 * time.Second)
+    synctest.Wait()
+    assert.Equal(t, 3, client.callCount)
+
+    // ⏩ Fast-forward 6 วินาที (รวมเป็น 18s) เพื่อให้จบโควต้า 3 ครั้ง
+    time.Sleep(6 * time.Second)
+    synctest.Wait()
+
+    // 5. ตรวจสอบว่าโปรแกรมจบการทำงานจริงๆ ไม่ค้าง (No Deadlock)
+    select {
+    case <-done:
+      t.Log("✅ โปรแกรมทำงานเสร็จสิ้นตามที่คาดหวัง")
+    default:
+      t.Errorf("Program should have finished by now")
+    }
+  })
+}
+```
+
+ทดสอบเทส God Mode Fast Forwarding ด้วยคำสั่ง make test-godmode ดังนี้  
+
+```bash
+make test-godmode 
+go test -v ./cmd/godmode -run TestRetryTimeout_GodMode
+=== RUN   TestRetryTimeout_GodMode
+2000/01/01 07:00:00 Attempt 1: เริ่มดึงข้อมูลจาก http://slow.com
+2000/01/01 07:00:05 Attempt 1: หมดเวลา (Timeout)! รอ 1 วินาทีก่อนลองใหม่...
+2000/01/01 07:00:06 Attempt 2: เริ่มดึงข้อมูลจาก http://slow.com
+2000/01/01 07:00:11 Attempt 2: หมดเวลา (Timeout)! รอ 1 วินาทีก่อนลองใหม่...
+2000/01/01 07:00:12 Attempt 3: เริ่มดึงข้อมูลจาก http://slow.com
+2000/01/01 07:00:17 Attempt 3: หมดเวลา (Timeout)! รอ 1 วินาทีก่อนลองใหม่...
+    main_test.go:69: ✅ โปรแกรมทำงานเสร็จสิ้นตามที่คาดหวัง
+--- PASS: TestRetryTimeout_GodMode (0.00s)
+PASS
+ok      github.com/Napat/go-testtime-fastforward/cmd/godmode    0.721s
+```
+
+จะเห็นได้ว่าเทสนี้รันผ่านในเวลาประมาณ 0.0017s ทั้งที่ในโลกจริงมันต้องใช้เวลาเกือบ 20 วินาที! นี่คือพลังของการใช้ synctest ในการควบคุมเวลาและเร่งเวลาข้ามไปข้างหน้าได้อย่างอัศจรรย์
+
+แต่เอ๊ะ เห็นเวลานั่นมั้ย ทำไมถึงเป็นวันที่ 2000/01/01 07:00:00 ล่ะ? เหตุผลที่เวลาใน Log โผล่มาเป็นปี 2000 มีที่มาแบบนี้ครับ  
+
+### ⏱️ เป้าหมายของการทำ Time Bubble คือ "เวลาต้องควบคุมได้ 100%" (Determinism)
+
+เป้าหมายหลักของการทำ Time Bubble (ฟองสบู่แห่งเวลา) คือการทำให้ "ผลลัพธ์การรันเทสต์คงที่เสมอ" ไม่ว่าเราจะรันเทสต์นี้วันนี้ พรุ่งนี้ หรืออีก 10 ปีข้างหน้า ผลลัพธ์ต้องออกมาเหมือนเดิมเป๊ะๆ เพื่อป้องกันอาการ "เทสต์หลอน" (Flaky Tests)
+
+ด้วยเหตุนี้ ทันทีที่เราเรียกใช้ synctest.Run() ตัว Runtime ของ Go จะทำการ "แช่แข็งนาฬิกาโลกจริง" และเริ่มนับนาฬิกาจำลองใหม่ทั้งหมด โดยกำหนดจุดเริ่มต้น (Epoch) ไว้ที่:
+👉 วันที่ 1 มกราคม ปี 2000 เวลา 00:00:00 UTC เสมอ
+
+🌏 ทำไมถึงเป็น 07:00:00 ?
+เนื่องจากคอมพิวเตอร์ของผมตั้งค่า Timezone ไว้ที่เวลาประเทศไทย (UTC+7) พอบวกเวลาเข้าไป 7 ชั่วโมงจาก 00:00:00 UTC เวลาใน Log จึงเริ่มต้นสตาร์ทที่ 2000/01/01 07:00:00 พอดีเป๊ะครับ!
+
+## 🎯 สรุป
+
+ด้วย testing/synctest จะช่วยให้ชาว Golang สามารถเขียนเทสต์ที่ทำงานกับเวลาได้อย่างแม่นยำ (Deterministic) และรวดเร็วปานสายฟ้าแลบ โค้ด Production สะอาดขึ้นไม่ต้องมี Mock Interface สำหรับ DI อีกต่อไป ลดระยะเวลาของ CI/CD และลดความปวดหัวจาก Flaky Tests ลงไปได้อย่างหมดจด
+
+ใครที่เคยฝัง Mock Clock ไว้ในโปรเจกต์... ถึงเวลาทยอยลบทิ้งและสนุกกับ God Mode ได้เลยครับ!

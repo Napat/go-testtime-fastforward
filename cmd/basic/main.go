@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/Napat/go-testtime-fastforward/internal/pkg/clock"
 	"github.com/Napat/go-testtime-fastforward/internal/service"
+	"github.com/Napat/go-testtime-fastforward/pkg/clock"
 )
 
 func main() {

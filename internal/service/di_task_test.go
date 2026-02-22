@@ -7,8 +7,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"go.uber.org/mock/gomock"
 
-	"github.com/Napat/go-testtime-fastforward/internal/pkg/clock/mock_clock"
 	"github.com/Napat/go-testtime-fastforward/internal/service"
+	"github.com/Napat/go-testtime-fastforward/pkg/clock/mock_clock"
 )
 
 func TestDITask_Process(t *testing.T) {

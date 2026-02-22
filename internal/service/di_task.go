@@ -3,7 +3,7 @@ package service
 import (
 	"time"
 
-	"github.com/Napat/go-testtime-fastforward/internal/pkg/clock"
+	"github.com/Napat/go-testtime-fastforward/pkg/clock"
 )
 
 type DITaskService struct {

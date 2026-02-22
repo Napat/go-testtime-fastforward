@@ -1,4 +1,4 @@
-.PHONY: generate test test-bad test-di test-sync test-sync-error run tidy
+.PHONY: generate test test-bad test-di test-sync test-sync-error test-godmode run run-godmode tidy
 
 # ดึง dependencies อัตโนมัติ (รันหลังจากเขียนโค้ดเสร็จ)
 tidy:
@@ -8,9 +8,13 @@ tidy:
 generate:
 	go generate ./...
 
-# รันโค้ดบน Production (ของจริง)
+# รันโค้ด Basic Production
 run:
-	go run main.go
+	go run cmd/basic/main.go
+
+# รันโค้ด GodMode
+run-godmode:
+	go run cmd/godmode/main.go
 
 # รันเทสตัวที่มีปัญหา (จะเห็นว่าช้า)
 test-bad:
@@ -28,5 +32,9 @@ test-sync-error:
 test-sync:
 	go test -v ./internal/service -run "TestSyncTest_Process|TestSyncTest_BackgroundWorker"
 
+# ✅ รันเทส GodMode fast-forward
+test-godmode:
+	go test -v ./cmd/godmode -run TestRetryTimeout_GodMode
+
 # รันเทสที่ถูกต้องทุกอย่างรวดเดียว
-test: test-bad test-di test-sync
+test: test-bad test-di test-sync test-godmode
