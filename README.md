@@ -651,6 +651,42 @@ ok      github.com/Napat/go-testtime-fastforward/cmd/godmode    0.721s
 🌏 ทำไมถึงเป็น 07:00:00 ?
 เนื่องจากคอมพิวเตอร์ของผมตั้งค่า Timezone ไว้ที่เวลาประเทศไทย (UTC+7) พอบวกเวลาเข้าไป 7 ชั่วโมงจาก 00:00:00 UTC เวลาใน Log จึงเริ่มต้นสตาร์ทที่ 2000/01/01 07:00:00 พอดีเป๊ะครับ!
 
+## สร้าง CI/CD Pipeline ด้วย Github Actions เพื่อความสมบูรณ์
+
+ไฟล์: .github/workflows/ci-runtest.yml
+
+```yml
+name: CI run tests
+run-name: ${{ github.actor }} is testing out GitHub Actions 🚀
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+    branches: ["main", "master"]
+
+jobs:
+  test:
+    name: Run Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          check-latest: true
+
+      - name: Run Tests
+        run: make test
+```
+
+Result จากการรัน CI/CD Pipeline บน Github Actions จะเห็นว่าเทสต์ทั้งหมดรันผ่านในเวลาไม่กี่วินาที (3 วินาทีสำหรับ test ที่รันช้า + ไม่ถึงเสี้ยววินาทีสำหรับเทสอื่นๆที่เหลือ เมื่อปัดขึ้นเลยได้ตัวเลข 4 วินาที)
+
+![Github Actions Result](resources/github-actions-result.png)
+
 ## 🎯 สรุป
 
 ด้วย testing/synctest จะช่วยให้ชาว Golang สามารถเขียนเทสต์ที่ทำงานกับเวลาได้อย่างแม่นยำ (Deterministic) และรวดเร็วปานสายฟ้าแลบ โค้ด Production สะอาดขึ้นไม่ต้องมี Mock Interface สำหรับ DI อีกต่อไป ลดระยะเวลาของ CI/CD และลดความปวดหัวจาก Flaky Tests ลงไปได้อย่างหมดจด
